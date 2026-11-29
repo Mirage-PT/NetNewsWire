@@ -38,6 +38,17 @@ final class ArticleViewController: UIViewController {
 		return pageViewController?.viewControllers?.first as? WebViewController
 	}
 
+	private var translateButton: UIButton = {
+		let button = UIButton(type: .system)
+		button.frame = CGRect(x: 0, y: 0, width: 64, height: 44)
+		button.setImage(UIImage(systemName: "translate"), for: .normal)
+		button.titleLabel?.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+		button.titleLabel?.adjustsFontSizeToFitWidth = true
+		button.tintColor = .secondaryLabel
+		button.accessibilityLabel = String(localized: "Translate Article", comment: "Translate the current article")
+		return button
+	}()
+
 	private var articleExtractorButton: ArticleExtractorButton = {
 		let button = ArticleExtractorButton(type: .system)
 		button.frame = CGRect(x: 0, y: 0, width: 44.0, height: 44.0)
@@ -59,6 +70,8 @@ final class ArticleViewController: UIViewController {
 	private let poppableDelegate = PoppableGestureRecognizerDelegate()
 	private weak var originalPopGestureRecognizerDelegate: UIGestureRecognizerDelegate?
 	private static let logger = Logger(subsystem: Logger.nnwSubsystem, category: "ArticleViewController")
+
+	let translationController = ArticleTranslationController()
 
 	var article: Article? {
 		didSet {
@@ -157,6 +170,10 @@ final class ArticleViewController: UIViewController {
 		let articleExtractorBarButtonItem = UIBarButtonItem(customView: articleExtractorButton)
 		articleExtractorBarButtonItem.title = NSLocalizedString("Reader View", comment: "Reader View")
 
+		translateButton.addTarget(self, action: #selector(toggleArticleTranslation(_:)), for: .touchUpInside)
+		let translateBarButtonItem = UIBarButtonItem(customView: translateButton)
+		translateBarButtonItem.title = String(localized: "Translate", comment: "Translate the current article")
+
 		if #available(iOS 26, *) {
 			#if compiler(>=6.4)
 			// visibilityPriority is new in iOS 27.
@@ -165,6 +182,7 @@ final class ArticleViewController: UIViewController {
 				starBarButtonItem.visibilityPriority = .standard
 				nextUnreadBarButtonItem.visibilityPriority = .high
 				articleExtractorBarButtonItem.visibilityPriority = .low
+				translateBarButtonItem.visibilityPriority = .low
 				actionBarButtonItem.visibilityPriority = .high
 			}
 			#endif
@@ -172,9 +190,13 @@ final class ArticleViewController: UIViewController {
 			// A custom view’s axes can’t be inferred, so without this the button sits outside the vertical bar.
 			if #available(iOS 27.1, *) {
 				articleExtractorBarButtonItem.axisBehavior = .verticalPreferred
+				translateBarButtonItem.axisBehavior = .verticalPreferred
 			}
 			#endif
 			toolbarItems?.insert(articleExtractorBarButtonItem, at: 5)
+			if let items = toolbarItems, let extractorIndex = items.firstIndex(where: { $0 === articleExtractorBarButtonItem }) {
+				toolbarItems?.insert(translateBarButtonItem, at: extractorIndex + 1)
+			}
 		} else {
 			let flex = { UIBarButtonItem(barButtonSystemItem: .flexibleSpace, target: nil, action: nil) }
 			toolbarItems = [
@@ -185,6 +207,7 @@ final class ArticleViewController: UIViewController {
 				nextUnreadBarButtonItem,
 				flex(),
 				articleExtractorBarButtonItem,
+				translateBarButtonItem,
 				flex(),
 				actionBarButtonItem
 			]
@@ -232,11 +255,13 @@ final class ArticleViewController: UIViewController {
 		articleExtractorButton.buttonState = controller.articleExtractorButtonState
 
 		self.pageViewController.setViewControllers([controller], direction: .forward, animated: false, completion: nil)
+		ArticleTranslationHost.install(controller: translationController, in: self)
 		if AppDefaults.logicalArticleFullscreenEnabled {
 			controller.hideBars()
 		}
 
 		NotificationCenter.default.addObserver(self, selector: #selector(handleFindInArticle(_:)), name: .FindInArticle, object: nil)
+		NotificationCenter.default.addObserver(self, selector: #selector(articleTranslationStateDidChange(_:)), name: .articleTranslationStateDidChange, object: nil)
 
 		updateUI()
 	}
@@ -289,6 +314,7 @@ final class ArticleViewController: UIViewController {
 
 		guard let article = article else {
 			articleExtractorButton.isEnabled = false
+			translateButton.isEnabled = false
 			nextUnreadBarButtonItem.isEnabled = false
 			prevArticleBarButtonItem.isEnabled = false
 			nextArticleBarButtonItem.isEnabled = false
@@ -306,7 +332,9 @@ final class ArticleViewController: UIViewController {
 
 		let permalinkPresent = article.preferredLink != nil
 		articleExtractorButton.isEnabled = permalinkPresent && !AppDefaults.isDeveloperBuild
+		translateButton.isEnabled = AppDefaults.isArticleContentJavascriptEnabled
 		actionBarButtonItem.isEnabled = permalinkPresent
+		syncTranslateButton()
 
 		if article.status.read {
 			readBarButtonItem.image = Assets.Images.circleOpen
@@ -377,6 +405,14 @@ final class ArticleViewController: UIViewController {
 
 	@IBAction func toggleArticleExtractor(_ sender: Any) {
 		currentWebViewController?.toggleArticleExtractor()
+	}
+
+	@objc func toggleArticleTranslation(_ sender: Any?) {
+		currentWebViewController?.toggleArticleTranslation()
+	}
+
+	@objc func articleTranslationStateDidChange(_ notification: Notification) {
+		syncTranslateButton()
 	}
 
 	@IBAction func nextUnread(_ sender: Any) {
@@ -508,6 +544,13 @@ extension ArticleViewController: WebViewControllerDelegate {
 		syncArticleExtractorButtonState()
 	}
 
+	func articleTranslationController(for webViewController: WebViewController) -> ArticleTranslationController? {
+		guard webViewController === currentWebViewController else {
+			return nil
+		}
+		return translationController
+	}
+
 }
 
 // MARK: UIPageViewControllerDataSource
@@ -562,6 +605,15 @@ extension ArticleViewController: UIPageViewControllerDelegate {
 		syncArticleExtractorButtonState()
 
 		guard finished, completed else { return }
+		translationController.deactivate()
+		for viewController in previousViewControllers {
+			guard let webViewController = viewController as? WebViewController, let webView = webViewController.translationWebView else {
+				continue
+			}
+			Task {
+				await ArticleTranslationDOM.clear(in: webView)
+			}
+		}
 		guard let article = currentWebViewController?.article else { return }
 
 		coordinator.selectArticle(article, animations: [.select, .scroll, .navigation])
@@ -638,6 +690,27 @@ private extension ArticleViewController {
 
 	func syncArticleExtractorButtonState() {
 		articleExtractorButton.buttonState = currentWebViewController?.articleExtractorButtonState ?? .off
+	}
+
+	func syncTranslateButton() {
+		let state = translationController.uiState
+		let javascriptEnabled = AppDefaults.isArticleContentJavascriptEnabled
+		translateButton.isEnabled = article != nil && javascriptEnabled
+		if state.isTranslating, let progress = state.progressLabel {
+			translateButton.setImage(nil, for: .normal)
+			translateButton.setTitle(progress, for: .normal)
+			translateButton.accessibilityLabel = progress
+		} else {
+			translateButton.setTitle(nil, for: .normal)
+			translateButton.setImage(UIImage(systemName: "translate"), for: .normal)
+			translateButton.accessibilityLabel = String(localized: "Translate Article", comment: "Translate the current article")
+		}
+		if !javascriptEnabled {
+			translateButton.accessibilityHint = ArticleTranslationController.javascriptRequiredMessage
+		} else {
+			translateButton.accessibilityHint = state.statusMessage
+		}
+		translateButton.tintColor = state.isShowing ? Assets.Colors.primaryAccent : .secondaryLabel
 	}
 
 	func restoreOriginalPopGestureRecognizerDelegate() {

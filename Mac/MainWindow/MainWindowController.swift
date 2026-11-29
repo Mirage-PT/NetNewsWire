@@ -126,6 +126,7 @@ final class MainWindowController: NSWindowController, NSUserInterfaceValidations
 		NotificationCenter.default.addObserver(self, selector: #selector(unreadCountDidChange(_:)), name: .UnreadCountDidChange, object: nil)
 		NotificationCenter.default.addObserver(self, selector: #selector(handleUnreadCountDisplaySettingDidChange(_:)), name: .unreadCountDisplaySettingDidChange, object: nil)
 		NotificationCenter.default.addObserver(self, selector: #selector(displayNameDidChange(_:)), name: .DisplayNameDidChange, object: nil)
+		NotificationCenter.default.addObserver(self, selector: #selector(makeToolbarValidate), name: .articleTranslationStateDidChange, object: nil)
 
 		NotificationCenter.default.addObserver(self, selector: #selector(articleThemeNamesDidChangeNotification(_:)), name: .ArticleThemeNamesDidChangeNotification, object: nil)
 		NotificationCenter.default.addObserver(self, selector: #selector(currentArticleThemeDidChangeNotification(_:)), name: .CurrentArticleThemeDidChangeNotification, object: nil)
@@ -315,6 +316,10 @@ final class MainWindowController: NSWindowController, NSUserInterfaceValidations
 			return validateToggleArticleExtractor(item)
 		}
 
+		if item.action == #selector(toggleArticleTranslation(_:)) {
+			return validateToggleArticleTranslation(item)
+		}
+
 		if item.action == #selector(toolbarShowShareMenu(_:)) {
 			return canShowShareMenu()
 		}
@@ -481,6 +486,10 @@ final class MainWindowController: NSWindowController, NSUserInterfaceValidations
 
 	@IBAction func toggleStarred(_ sender: Any?) {
 		currentTimelineViewController?.toggleStarredStatusForSelectedArticles()
+	}
+
+	@IBAction func toggleArticleTranslation(_ sender: Any?) {
+		detailViewController?.toggleArticleTranslation()
 	}
 
 	@IBAction func toggleArticleExtractor(_ sender: Any?) {
@@ -931,6 +940,7 @@ extension NSToolbarItem.Identifier {
 	static let markRead = NSToolbarItem.Identifier("markRead")
 	static let markStar = NSToolbarItem.Identifier("markStar")
 	static let readerView = NSToolbarItem.Identifier("readerView")
+	static let translateArticle = NSToolbarItem.Identifier("translateArticle")
 	static let openInBrowser = NSToolbarItem.Identifier("openInBrowser")
 	static let share = NSToolbarItem.Identifier("share")
 	static let articleThemeMenu = NSToolbarItem.Identifier("articleThemeMenu")
@@ -1004,6 +1014,11 @@ extension MainWindowController: NSToolbarDelegate {
 			toolbarItem.menuFormRepresentation = NSMenuItem(title: description, action: #selector(toggleArticleExtractor(_:)), keyEquivalent: "")
 			return toolbarItem
 
+		case .translateArticle:
+			let title = NSLocalizedString("Translate", comment: "Translate the current article")
+			let image = NSImage(systemSymbolName: "translate", accessibilityDescription: title) ?? NSImage()
+			return buildToolbarButton(.translateArticle, title, image, "toggleArticleTranslation:")
+
 		case .share:
 			let title = NSLocalizedString("Share", comment: "Share button")
 			return buildToolbarButton(.share, title, Assets.Images.share, "toolbarShowShareMenu:")
@@ -1054,6 +1069,7 @@ extension MainWindowController: NSToolbarDelegate {
 			.markRead,
 			.markStar,
 			.readerView,
+			.translateArticle,
 			.openInBrowser,
 			.share,
 			.articleThemeMenu,
@@ -1076,6 +1092,7 @@ extension MainWindowController: NSToolbarDelegate {
 			.markStar,
 			.nextUnread,
 			.readerView,
+			.translateArticle,
 			.share,
 			.openInBrowser,
 			.flexibleSpace,
@@ -1548,6 +1565,49 @@ private extension MainWindowController {
 		}
 
 		return result
+	}
+
+	func validateToggleArticleTranslation(_ item: NSValidatedUserInterfaceItem) -> Bool {
+		let state = detailViewController?.articleTranslationState ?? .idle
+		let javascriptEnabled = AppDefaults.isArticleContentJavascriptEnabled
+		let title = NSLocalizedString("Translate", comment: "Translate the current article")
+		let menuTitle = NSLocalizedString("Translate Article", comment: "Translate the current article")
+		let javascriptTitle = NSLocalizedString("Translate Article (Requires JavaScript)", comment: "Article translation is unavailable because JavaScript is off")
+		let javascriptTip = ArticleTranslationController.javascriptRequiredMessage
+
+		if let menuItem = item as? NSMenuItem {
+			if !javascriptEnabled {
+				menuItem.title = javascriptTitle
+			} else if state.isTranslating, let progress = state.progressLabel {
+				menuItem.title = progress
+			} else {
+				menuItem.title = menuTitle
+			}
+			menuItem.state = state.isShowing ? .on : .off
+		}
+
+		if let toolbarItem = item as? NSToolbarItem {
+			if state.isTranslating, let progress = state.progressLabel {
+				toolbarItem.label = progress
+			} else {
+				toolbarItem.label = title
+			}
+			if !javascriptEnabled {
+				toolbarItem.toolTip = javascriptTip
+			} else if let message = state.statusMessage {
+				toolbarItem.toolTip = message
+			} else {
+				toolbarItem.toolTip = title
+			}
+			if let button = toolbarItem.view as? NSButton {
+				button.state = state.isShowing ? .on : .off
+			}
+		}
+
+		guard javascriptEnabled else {
+			return false
+		}
+		return oneSelectedArticle != nil
 	}
 
 	func validateToggleArticleExtractor(_ item: NSValidatedUserInterfaceItem) -> Bool {

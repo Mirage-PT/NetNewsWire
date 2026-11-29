@@ -34,6 +34,22 @@ struct ArticlesSettingsView: View {
 			} footer: {
 				Text("Some content, such as videos and embedded social media posts, may require JavaScript to work correctly.", comment: "Some content, such as videos and embedded social media posts, may require JavaScript to work correctly.")
 			}
+			Section {
+				NavigationLink {
+					TranslationLanguageSettingsView()
+				} label: {
+					LabeledContent(String(localized: "Language", comment: "Translation target language"), value: model.translationLanguageName)
+				}
+				Picker(String(localized: "Layout", comment: "Bilingual translation layout"), selection: Binding(get: { model.translationLayout }, set: { AppDefaults.translationLayout = $0 })) {
+					ForEach(ArticleTranslationLayout.allCases, id: \.self) { layout in
+						Text(layout.displayName).tag(layout)
+					}
+				}
+			} header: {
+				Text("Translation", comment: "Article translation settings")
+			} footer: {
+				Text("Translations stay on this device. The first time a language is needed, the system may ask to download it. Article JavaScript has to stay on.", comment: "On-device translation setting explanation")
+			}
 			// Full Screen Articles is iPhone-only.
 			if UIDevice.current.userInterfaceIdiom == .phone {
 				Section {
@@ -57,12 +73,15 @@ struct ArticlesSettingsView: View {
 	private(set) var isArticleContentJavascriptEnabled = AppDefaults.isArticleContentJavascriptEnabled
 	private(set) var articleSwipeNavigationEnabled = AppDefaults.articleSwipeNavigationEnabled
 	private(set) var articleFullscreenAvailable = AppDefaults.articleFullscreenAvailable
+	private(set) var translationLanguageName = ArticleTranslationLanguages.currentTargetName
+	private(set) var translationLayout = AppDefaults.translationLayout
 
 	init() {
 		NotificationCenter.default.addObserver(self, selector: #selector(handleUseSystemBrowserDidChange(_:)), name: .useSystemBrowserDidChange, object: nil)
 		NotificationCenter.default.addObserver(self, selector: #selector(handleArticleContentJavascriptEnabledDidChange(_:)), name: .articleContentJavascriptEnabledDidChange, object: nil)
 		NotificationCenter.default.addObserver(self, selector: #selector(handleArticleSwipeNavigationEnabledDidChange(_:)), name: .articleSwipeNavigationEnabledDidChange, object: nil)
 		NotificationCenter.default.addObserver(self, selector: #selector(handleArticleFullscreenAvailableDidChange(_:)), name: .articleFullscreenAvailableDidChange, object: nil)
+		NotificationCenter.default.addObserver(self, selector: #selector(handleTranslationSettingsDidChange(_:)), name: .translationSettingsDidChange, object: nil)
 	}
 
 	@objc func handleUseSystemBrowserDidChange(_ notification: Notification) {
@@ -79,5 +98,10 @@ struct ArticlesSettingsView: View {
 
 	@objc func handleArticleFullscreenAvailableDidChange(_ notification: Notification) {
 		articleFullscreenAvailable = AppDefaults.articleFullscreenAvailable
+	}
+
+	@objc func handleTranslationSettingsDidChange(_ notification: Notification) {
+		translationLanguageName = ArticleTranslationLanguages.currentTargetName
+		translationLayout = AppDefaults.translationLayout
 	}
 }

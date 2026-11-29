@@ -24,9 +24,13 @@ final class DetailWebViewController: NSViewController {
 
 	weak var delegate: DetailWebViewControllerDelegate?
 	var webView: DetailWebView!
+	let translationController = ArticleTranslationController()
 	var state: DetailState = .noSelection {
 		didSet {
 			if state != oldValue {
+				if Self.translationIdentity(for: state) != Self.translationIdentity(for: oldValue) {
+					translationController.deactivate()
+				}
 				switch state {
 				case .article(_, let scrollY), .extracted(_, _, let scrollY):
 					windowScrollY = scrollY
@@ -110,6 +114,7 @@ final class DetailWebViewController: NSViewController {
 
 		webView = createWebView()
 		view.addSubview(webView)
+		ArticleTranslationHost.install(controller: translationController, in: view)
 
 		// Hide the web view until the first reload (navigation) is committed (plus some delay) to avoid the white flash that happens on initial display in dark mode.
 		// See bug #901.
@@ -152,6 +157,9 @@ final class DetailWebViewController: NSViewController {
 		}
 		if isArticleContentJavascriptEnabled != AppDefaults.isArticleContentJavascriptEnabled {
 			isArticleContentJavascriptEnabled = AppDefaults.isArticleContentJavascriptEnabled
+			if !isArticleContentJavascriptEnabled {
+				translationController.deactivate()
+			}
 			reloadHTMLMaintainingScrollPosition()
 		}
 	}
@@ -196,6 +204,37 @@ final class DetailWebViewController: NSViewController {
 
 	override func scrollPageUp(_ sender: Any?) {
 		webView.scrollPageUp(sender)
+	}
+
+	func toggleArticleTranslation() {
+		guard let article else {
+			return
+		}
+		let readerView = isShowingExtractedArticle
+		let body = translationBody(readerView: readerView)
+		translationController.webView = webView
+		translationController.updateContext(articleID: article.articleID, body: body, readerView: readerView)
+		Task {
+			await translationController.toggle()
+		}
+	}
+
+	private static func translationIdentity(for state: DetailState) -> String? {
+		switch state {
+		case .article(let article, _):
+			return article.articleID + "\nfeed"
+		case .extracted(let article, _, _):
+			return article.articleID + "\nreader"
+		default:
+			return nil
+		}
+	}
+
+	private func translationBody(readerView: Bool) -> String {
+		if readerView, case .extracted(_, let extracted, _) = state {
+			return extracted.content ?? ""
+		}
+		return article?.body ?? ""
 	}
 }
 
@@ -274,6 +313,9 @@ extension DetailWebViewController: WKNavigationDelegate, WKUIDelegate {
 			webView.evaluateJavaScript("window.scrollTo(0, \(pendingScrollRestorationY));")
 			self.pendingScrollRestorationY = nil
 		}
+
+		translationController.webView = webView
+		translationController.pageFinishedLoading()
 	}
 
 	func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {

@@ -18,6 +18,7 @@ import Images
 
 @MainActor protocol WebViewControllerDelegate: AnyObject {
 	func webViewController(_: WebViewController, articleExtractorButtonStateDidUpdate: ArticleExtractorButtonState)
+	func articleTranslationController(for: WebViewController) -> ArticleTranslationController?
 }
 
 final class WebViewController: UIViewController {
@@ -52,6 +53,15 @@ final class WebViewController: UIViewController {
 	private var mediaSourceURLs = Set<String>()
 	private var clickedImageCompletion: (() -> Void)?
 
+	/// The article screen owns the session host, so a page swipe does not tear down a session that is still in use.
+	private var translationController: ArticleTranslationController? {
+		delegate?.articleTranslationController(for: self)
+	}
+
+	var translationWebView: WKWebView? {
+		webView
+	}
+
 	private var articleExtractor: ArticleExtractor?
 	var extractedArticle: ExtractedArticle? {
 		didSet {
@@ -60,6 +70,9 @@ final class WebViewController: UIViewController {
 	}
 	var isShowingExtractedArticle = false {
 		didSet {
+			if isShowingExtractedArticle != oldValue {
+				translationController?.deactivate()
+			}
 			if AppDefaults.isShowingExtractedArticle != isShowingExtractedArticle {
 				AppDefaults.isShowingExtractedArticle = isShowingExtractedArticle
 			}
@@ -179,6 +192,9 @@ final class WebViewController: UIViewController {
 			return
 		}
 		isArticleContentJavascriptEnabled = AppDefaults.isArticleContentJavascriptEnabled
+		if !isArticleContentJavascriptEnabled {
+			translationController?.deactivate()
+		}
 		loadWebView()
 	}
 
@@ -194,6 +210,7 @@ final class WebViewController: UIViewController {
 		stopArticleExtractor()
 
 		if article != self.article {
+			translationController?.deactivate()
 			// The find bar must not stay attached to the previous article.
 			findInteraction?.dismissFindNavigator()
 			self.article = article
@@ -476,6 +493,7 @@ extension WebViewController: UIContextMenuInteractionDelegate {
 			}
 
 			menus.append(UIMenu(title: "", options: .displayInline, children: [self.toggleArticleExtractorAction()]))
+			menus.append(UIMenu(title: "", options: .displayInline, children: [self.translateArticleAction()]))
 			menus.append(UIMenu(title: "", options: .displayInline, children: [self.shareAction()]))
 
 			return UIMenu(title: "", children: menus)
@@ -498,6 +516,8 @@ extension WebViewController: WKNavigationDelegate {
 				oldWebView.removeFromSuperview()
 			}
 		}
+		translationController?.webView = webView
+		translationController?.pageFinishedLoading()
 	}
 
 	func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, preferences: WKWebpagePreferences, decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
@@ -1017,6 +1037,45 @@ private extension WebViewController {
 		return UIAction(title: title, image: Assets.Images.nextUnread) { [weak self] _ in
 			self?.coordinator.selectNextUnread()
 		}
+	}
+
+	func toggleArticleTranslation() {
+		guard let article else {
+			return
+		}
+		let body: String
+		if isShowingExtractedArticle {
+			body = extractedArticle?.content ?? ""
+		} else {
+			body = article.body ?? ""
+		}
+		translationController?.webView = webView
+		translationController?.updateContext(articleID: article.articleID, body: body, readerView: isShowingExtractedArticle)
+		Task {
+			await translationController?.toggle()
+		}
+	}
+
+	func translateArticleAction() -> UIAction {
+		let javascriptEnabled = AppDefaults.isArticleContentJavascriptEnabled
+		let state = translationController?.uiState ?? .idle
+		let title: String
+		if !javascriptEnabled {
+			title = String(localized: "Translate Article (Requires JavaScript)", comment: "Article translation is unavailable because JavaScript is off")
+		} else if state.isTranslating, let progress = state.progressLabel {
+			title = progress
+		} else if state.isShowing {
+			title = String(localized: "Hide Translation", comment: "Hide the bilingual translation of the current article")
+		} else {
+			title = String(localized: "Translate Article", comment: "Translate the current article")
+		}
+		let action = UIAction(title: title, image: UIImage(systemName: "translate")) { [weak self] _ in
+			self?.toggleArticleTranslation()
+		}
+		if !javascriptEnabled || article == nil {
+			action.attributes = .disabled
+		}
+		return action
 	}
 
 	func toggleArticleExtractorAction() -> UIAction {

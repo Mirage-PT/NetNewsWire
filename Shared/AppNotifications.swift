@@ -17,6 +17,8 @@ extension Notification.Name {
 	static let articleSwipeNavigationEnabledDidChange = Notification.Name("ArticleSwipeNavigationEnabledDidChangeNotification")
 	static let useSystemBrowserDidChange = Notification.Name("UseSystemBrowserDidChangeNotification")
 	static let articleContentJavascriptEnabledDidChange = Notification.Name("ArticleContentJavascriptEnabledDidChangeNotification")
+	static let translationSettingsDidChange = Notification.Name("TranslationSettingsDidChangeNotification")
+	static let articleTranslationStateDidChange = Notification.Name("ArticleTranslationStateDidChangeNotification")
 	static let articleFullscreenAvailableDidChange = Notification.Name("ArticleFullscreenAvailableDidChangeNotification")
 	static let grayscaleIconsDidChange = Notification.Name("GrayscaleIconsDidChangeNotification")
 	static let sidebarSmartFeedsVisibilityDidChange = Notification.Name("SidebarSmartFeedsVisibilityDidChangeNotification")

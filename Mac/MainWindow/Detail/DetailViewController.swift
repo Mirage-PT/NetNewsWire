@@ -106,6 +106,20 @@ final class DetailViewController: NSViewController, WKUIDelegate {
 		}
 	}
 
+	func toggleArticleTranslation() {
+		guard isViewLoaded else {
+			return
+		}
+		currentWebViewController.toggleArticleTranslation()
+	}
+
+	var articleTranslationState: ArticleTranslationUIState {
+		guard isViewLoaded else {
+			return .idle
+		}
+		return currentWebViewController.translationController.uiState
+	}
+
 	func showDetail(for mode: TimelineSourceMode) {
 		currentSourceMode = mode
 	}
