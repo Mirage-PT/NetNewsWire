@@ -38,6 +38,9 @@ enum AppDefaults {
 		static let timelineShowFullTitles = "timelineShowFullTitles"
 		static let timelineFadeReadArticles = "timelineFadeReadArticles"
 		static let timelineFeedNameAndDateAboveTitle = "timelineFeedNameAndDateAboveTitle"
+		/// Empty string means follow `Locale.current`.
+		static let translationTargetLanguageID = "translationTargetLanguageID"
+		static let translationLayout = "translationLayout"
 	}
 
 	/// Registered by both platforms. Each platform’s registerDefaults adds its own.
@@ -59,7 +62,9 @@ enum AppDefaults {
 			Key.timelineTextSize: TimelineTextSize.medium.rawValue,
 			Key.timelineShowFullTitles: false,
 			Key.timelineFadeReadArticles: false,
-			Key.timelineFeedNameAndDateAboveTitle: true
+			Key.timelineFeedNameAndDateAboveTitle: true,
+			Key.translationTargetLanguageID: "",
+			Key.translationLayout: ArticleTranslationLayout.interleaved.rawValue
 		]
 	}
 
@@ -275,6 +280,35 @@ enum AppDefaults {
 		set {
 			UserDefaults.standard.set(newValue, forKey: Key.timelineFadeReadArticles)
 			NotificationCenter.default.post(name: .timelineFadeReadArticlesDidChange, object: nil)
+		}
+	}
+
+	/// BCP-47 identifier of the translation target. Empty follows the system language.
+	static var translationTargetLanguageID: String {
+		get {
+			UserDefaults.standard.string(forKey: Key.translationTargetLanguageID) ?? ""
+		}
+		set {
+			UserDefaults.standard.set(newValue, forKey: Key.translationTargetLanguageID)
+			NotificationCenter.default.post(name: .translationSettingsDidChange, object: nil)
+		}
+	}
+
+	static var translationTargetLanguage: Locale.Language {
+		let identifier = translationTargetLanguageID
+		if identifier.isEmpty {
+			return Locale.current.language
+		}
+		return Locale.Language(identifier: identifier)
+	}
+
+	static var translationLayout: ArticleTranslationLayout {
+		get {
+			ArticleTranslationLayout(rawValue: UserDefaults.standard.string(forKey: Key.translationLayout) ?? "") ?? .interleaved
+		}
+		set {
+			UserDefaults.standard.set(newValue.rawValue, forKey: Key.translationLayout)
+			NotificationCenter.default.post(name: .translationSettingsDidChange, object: nil)
 		}
 	}
 

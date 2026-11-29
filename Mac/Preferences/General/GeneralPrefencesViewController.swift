@@ -18,6 +18,9 @@ final class GeneralPreferencesViewController: NSViewController {
 	@IBOutlet var showUnreadCountDotButton: NSButton?
 	@IBOutlet var hideUnreadCountsButton: NSButton?
 
+	private var translationLanguagePopup: NSPopUpButton?
+	private var translationLayoutPopup: NSPopUpButton?
+
 	convenience init() {
 		self.init(nibName: "GeneralPreferencesView", bundle: nil)
 	}
@@ -34,6 +37,7 @@ final class GeneralPreferencesViewController: NSViewController {
 
 	override func viewDidLoad() {
 		super.viewDidLoad()
+		installTranslationControls()
 		view.sizeToFittingSize()
 	}
 
@@ -41,6 +45,7 @@ final class GeneralPreferencesViewController: NSViewController {
 		super.viewWillAppear()
 		updateUI()
 		updateNotificationSettings()
+		reloadTranslationLanguages()
 	}
 
 	// MARK: - Notifications
@@ -60,6 +65,17 @@ final class GeneralPreferencesViewController: NSViewController {
 			return
 		}
 		AppDefaults.unreadCountDisplay = unreadCountDisplay
+	}
+
+	@IBAction func translationLanguageDidChange(_ sender: NSPopUpButton) {
+		AppDefaults.translationTargetLanguageID = sender.selectedItem?.representedObject as? String ?? ""
+	}
+
+	@IBAction func translationLayoutDidChange(_ sender: NSPopUpButton) {
+		guard let rawValue = sender.selectedItem?.representedObject as? String, let layout = ArticleTranslationLayout(rawValue: rawValue) else {
+			return
+		}
+		AppDefaults.translationLayout = layout
 	}
 
 	@IBAction func browserPopUpDidChangeValue(_ sender: Any?) {
@@ -160,6 +176,121 @@ private extension GeneralPreferencesViewController {
 					NSApplication.shared.registerForRemoteNotifications()
 				}
 			}
+		}
+	}
+
+	func installTranslationControls() {
+		guard let content = view.subviews.first(where: { $0.subviews.contains(where: { $0 is NSPopUpButton }) }) else {
+			return
+		}
+		let popups = content.subviews.compactMap { $0 as? NSPopUpButton }
+		guard let anchor = popups.min(by: { $0.frame.minY < $1.frame.minY }) else {
+			return
+		}
+		let labelAnchor = content.subviews.compactMap { $0 as? NSTextField }.min(by: { $0.frame.minY < $1.frame.minY })
+
+		for constraint in content.constraints {
+			let first = constraint.firstItem as? NSView
+			let second = constraint.secondItem as? NSView
+			let pinsBottom = (first === content && constraint.firstAttribute == .bottom && second === anchor) || (second === content && constraint.secondAttribute == .bottom && first === anchor)
+			if pinsBottom {
+				constraint.isActive = false
+			}
+		}
+
+		let separator = NSBox()
+		separator.boxType = .separator
+		separator.translatesAutoresizingMaskIntoConstraints = false
+
+		let languageLabel = NSTextField(labelWithString: NSLocalizedString("Translate To:", comment: "Preferences label for the article translation language"))
+		languageLabel.alignment = .right
+		languageLabel.translatesAutoresizingMaskIntoConstraints = false
+
+		let languagePopup = NSPopUpButton()
+		languagePopup.translatesAutoresizingMaskIntoConstraints = false
+		languagePopup.target = self
+		languagePopup.action = #selector(translationLanguageDidChange(_:))
+		translationLanguagePopup = languagePopup
+
+		let layoutLabel = NSTextField(labelWithString: NSLocalizedString("Translation Layout:", comment: "Preferences label for bilingual article layout"))
+		layoutLabel.alignment = .right
+		layoutLabel.translatesAutoresizingMaskIntoConstraints = false
+
+		let layoutPopup = NSPopUpButton()
+		layoutPopup.translatesAutoresizingMaskIntoConstraints = false
+		layoutPopup.target = self
+		layoutPopup.action = #selector(translationLayoutDidChange(_:))
+		for layout in ArticleTranslationLayout.allCases {
+			let item = NSMenuItem(title: layout.displayName, action: nil, keyEquivalent: "")
+			item.representedObject = layout.rawValue
+			layoutPopup.menu?.addItem(item)
+		}
+		layoutPopup.selectItem(at: ArticleTranslationLayout.allCases.firstIndex(of: AppDefaults.translationLayout) ?? 0)
+		translationLayoutPopup = layoutPopup
+
+		let help = NSTextField(wrappingLabelWithString: NSLocalizedString("Translations stay on this device. The first time a language is needed, the system may ask to download it.", comment: "Preferences explanation for on-device article translation"))
+		help.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
+		help.textColor = .secondaryLabelColor
+		help.translatesAutoresizingMaskIntoConstraints = false
+
+		content.addSubview(separator)
+		content.addSubview(languageLabel)
+		content.addSubview(languagePopup)
+		content.addSubview(layoutLabel)
+		content.addSubview(layoutPopup)
+		content.addSubview(help)
+
+		NSLayoutConstraint.activate([
+			separator.topAnchor.constraint(equalTo: anchor.bottomAnchor, constant: 20),
+			separator.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+			separator.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -1),
+			languagePopup.topAnchor.constraint(equalTo: separator.bottomAnchor, constant: 20),
+			languagePopup.leadingAnchor.constraint(equalTo: anchor.leadingAnchor),
+			languagePopup.trailingAnchor.constraint(equalTo: anchor.trailingAnchor),
+			languageLabel.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+			languageLabel.trailingAnchor.constraint(equalTo: labelAnchor?.trailingAnchor ?? content.leadingAnchor, constant: labelAnchor == nil ? 100 : 0),
+			languageLabel.firstBaselineAnchor.constraint(equalTo: languagePopup.firstBaselineAnchor),
+			layoutPopup.topAnchor.constraint(equalTo: languagePopup.bottomAnchor, constant: 12),
+			layoutPopup.leadingAnchor.constraint(equalTo: languagePopup.leadingAnchor),
+			layoutPopup.trailingAnchor.constraint(equalTo: languagePopup.trailingAnchor),
+			layoutLabel.leadingAnchor.constraint(equalTo: languageLabel.leadingAnchor),
+			layoutLabel.trailingAnchor.constraint(equalTo: languageLabel.trailingAnchor),
+			layoutLabel.firstBaselineAnchor.constraint(equalTo: layoutPopup.firstBaselineAnchor),
+			help.topAnchor.constraint(equalTo: layoutPopup.bottomAnchor, constant: 8),
+			help.leadingAnchor.constraint(equalTo: languagePopup.leadingAnchor),
+			help.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+			content.bottomAnchor.constraint(equalTo: help.bottomAnchor, constant: 4)
+		])
+	}
+
+	func reloadTranslationLanguages() {
+		guard let popup = translationLanguagePopup else {
+			return
+		}
+		Task { @MainActor in
+			let languages = await ArticleTranslationLanguages.supported()
+			let selectedID = AppDefaults.translationTargetLanguageID
+			popup.removeAllItems()
+
+			let systemItem = NSMenuItem(title: NSLocalizedString("System Language", comment: "Translation target follows the system language"), action: nil, keyEquivalent: "")
+			systemItem.representedObject = ""
+			popup.menu?.addItem(systemItem)
+
+			if languages.isEmpty {
+				let unavailable = NSMenuItem(title: NSLocalizedString("Languages appear on a device that supports translation", comment: "Shown when the system has no translation languages to list"), action: nil, keyEquivalent: "")
+				unavailable.isEnabled = false
+				popup.menu?.addItem(unavailable)
+			} else {
+				popup.menu?.addItem(NSMenuItem.separator())
+				for language in languages {
+					let item = NSMenuItem(title: ArticleTranslationLanguages.displayName(for: language), action: nil, keyEquivalent: "")
+					item.representedObject = language.minimalIdentifier
+					popup.menu?.addItem(item)
+				}
+			}
+
+			let index = popup.indexOfItem(withRepresentedObject: selectedID)
+			popup.selectItem(at: index >= 0 ? index : 0)
 		}
 	}
 

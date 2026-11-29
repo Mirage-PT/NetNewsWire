@@ -301,6 +301,134 @@ function removeInstapaperIgnoreElements() {
 	document.querySelectorAll(".instapaper_ignore").forEach(element => element.remove());
 }
 
+// Article translation. Nodes use textContent so translated strings are never parsed as HTML.
+// Calling insert or clear more than once does not stack duplicate translations.
+
+var nnwTranslationBlockSelector = "p, h1, h2, h3, h4, h5, h6, li, blockquote, figcaption";
+var nnwTranslationSkipSelector = "pre, code, script, style, svg, math, kbd, .nnw-translation, .nnw-primary-media";
+
+function nnwTranslationPlainText(element) {
+	var clone = element.cloneNode(true);
+	clone.querySelectorAll("pre, code, script, style, svg, math, kbd, .nnw-translation").forEach(function(node) {
+		node.remove();
+	});
+	return (clone.innerText || "").replace(/\s+/g, " ").trim();
+}
+
+function nnwCollectTranslatableBlocks() {
+	var root = document.getElementById("bodyContainer");
+	var blocks = [];
+	if (root) {
+		var index = 0;
+		root.querySelectorAll(nnwTranslationBlockSelector).forEach(function(element) {
+			if (element.closest(nnwTranslationSkipSelector)) {
+				return;
+			}
+			if (element.querySelector(nnwTranslationBlockSelector)) {
+				return;
+			}
+			var text = nnwTranslationPlainText(element);
+			if (text.length < 2) {
+				return;
+			}
+			var id = "nnw-b-" + index;
+			element.setAttribute("data-nnw-block-id", id);
+			blocks.push({ id: id, text: text });
+			index += 1;
+		});
+	}
+
+	var title = "";
+	var titleElement = document.querySelector(".articleTitle h1");
+	if (titleElement) {
+		title = (titleElement.innerText || "").replace(/\s+/g, " ").trim();
+	}
+	return { title: title, blocks: blocks };
+}
+
+function nnwRemoveTranslationNodes() {
+	document.querySelectorAll(".nnw-translation").forEach(function(node) {
+		node.remove();
+	});
+}
+
+function nnwClearTranslations() {
+	nnwRemoveTranslationNodes();
+	return true;
+}
+
+function nnwShowTranslationStatus(message) {
+	nnwRemoveTranslationNodes();
+	if (!message) {
+		return true;
+	}
+	var container = document.getElementById("bodyContainer");
+	if (!container) {
+		return true;
+	}
+	var note = document.createElement("p");
+	note.className = "nnw-translation nnw-translation-status";
+	note.textContent = message;
+	container.insertBefore(note, container.firstChild);
+	return true;
+}
+
+function nnwInsertTranslations(payload) {
+	nnwRemoveTranslationNodes();
+	if (!payload) {
+		return true;
+	}
+
+	var items = payload.items || [];
+	if (payload.layout === "stacked") {
+		var container = document.getElementById("bodyContainer");
+		if (container && items.length > 0) {
+			var stack = document.createElement("section");
+			stack.className = "nnw-translation nnw-translation-stack";
+			var heading = document.createElement("h2");
+			heading.className = "nnw-translation";
+			heading.textContent = payload.stackHeading || "";
+			stack.appendChild(heading);
+			items.forEach(function(item) {
+				if (!item || !item.text) {
+					return;
+				}
+				var paragraph = document.createElement("p");
+				paragraph.className = "nnw-translation";
+				paragraph.textContent = item.text;
+				stack.appendChild(paragraph);
+			});
+			container.appendChild(stack);
+		}
+	} else {
+		items.forEach(function(item) {
+			if (!item || !item.id || !item.text) {
+				return;
+			}
+			var element = document.querySelector('[data-nnw-block-id="' + item.id + '"]');
+			if (!element || element.closest(".nnw-translation")) {
+				return;
+			}
+			var translation = document.createElement(element.tagName.toLowerCase() === "li" ? "li" : "div");
+			translation.className = "nnw-translation";
+			translation.setAttribute("data-nnw-for", item.id);
+			translation.textContent = item.text;
+			element.insertAdjacentElement("afterend", translation);
+		});
+	}
+
+	if (payload.title) {
+		var titleElement = document.querySelector(".articleTitle h1");
+		if (titleElement && !titleElement.querySelector(".nnw-translation")) {
+			var titleLine = document.createElement("div");
+			titleLine.className = "nnw-translation nnw-translation-title";
+			titleLine.textContent = payload.title;
+			titleElement.insertAdjacentElement("afterend", titleLine);
+		}
+	}
+	return true;
+}
+
 function processPage() {
 	// stripStyles must run first — wrapFrames sets aspect-ratio on fixed-size iframes, which stripStyles would remove.
 	stripStyles();
